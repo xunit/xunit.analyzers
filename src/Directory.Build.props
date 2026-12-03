@@ -79,8 +79,8 @@
       <ItemGroup>
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp.CodeFix.Testing" Version="1.1.4" />
         <PackageReference Include="System.ValueTuple" Version="4.6.2" />
-        <PackageReference Include="xunit.v3.assert.source" Version="4.0.4-pre.12" />
-        <PackageReference Include="xunit.v3.core" Version="4.0.4-pre.12" />
+        <PackageReference Include="xunit.v3.assert.source" Version="4.0.4-pre.20" />
+        <PackageReference Include="xunit.v3.core" Version="4.0.4-pre.20" />
       </ItemGroup>
 
     </When>
