@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -6,6 +7,7 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Xunit.Analyzers;
 
@@ -180,7 +182,18 @@ static class CodeAnalysisExtensions
 		Guard.ArgumentNotNull(operation);
 		Guard.ArgumentNotNull(xunitContext);
 
-		var factAndTheoryAttributeTypes = xunitContext.Core.FactAndTheoryAttributeTypes;
+		return operation.IsInTestMethod(xunitContext.Core.FactAndTheoryAttributeTypes, cancellationToken);
+	}
+
+	public static (bool isInTestMethod, IOperation? lambdaOwner) IsInTestMethod(
+		this IOperation operation,
+		ImmutableHashSet<INamedTypeSymbol> factAndTheoryAttributeTypes,
+		CancellationToken cancellationToken,
+		ConcurrentDictionary<(SyntaxTree Tree, TextSpan Span), bool>? testMethodCache = null)
+	{
+		Guard.ArgumentNotNull(operation);
+		Guard.ArgumentNotNull(factAndTheoryAttributeTypes);
+
 		if (factAndTheoryAttributeTypes.Count == 0)
 			return (false, null);
 
@@ -219,14 +232,18 @@ static class CodeAnalysisExtensions
 			if (methodBodyOperation.Syntax is not MethodDeclarationSyntax methodSyntax)
 				continue;
 
-			var insideTestMethod = methodSyntax.AttributeLists.SelectMany(list => list.Attributes).Any(attr =>
+			// Cache by declaration rather than symbol to preserve the existing treatment of partial methods.
+			var cacheKey = (methodSyntax.SyntaxTree, methodSyntax.Span);
+			if (testMethodCache is null || !testMethodCache.TryGetValue(cacheKey, out var insideTestMethod))
 			{
-				var typeInfo = semanticModel.GetTypeInfo(attr, cancellationToken);
-				if (typeInfo.Type is null)
-					return false;
+				insideTestMethod = methodSyntax.AttributeLists.SelectMany(list => list.Attributes).Any(attr =>
+				{
+					var typeInfo = semanticModel.GetTypeInfo(attr, cancellationToken);
+					return typeInfo.Type is INamedTypeSymbol attributeType && factAndTheoryAttributeTypes.Contains(attributeType);
+				});
 
-				return factAndTheoryAttributeTypes.Any(f => SymbolEqualityComparer.Default.Equals(typeInfo.Type, f));
-			});
+				testMethodCache?.TryAdd(cacheKey, insideTestMethod);
+			}
 
 			if (!insideTestMethod)
 				return (false, null);

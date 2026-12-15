@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
@@ -6,6 +7,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Xunit.Analyzers;
 
@@ -27,6 +29,14 @@ public class UseCancellationToken : XunitDiagnosticAnalyzer
 		if (cancellationTokenType is null)
 			return;
 
+		var factAndTheoryAttributeTypes = xunitContext.Core.FactAndTheoryAttributeTypes;
+		if (factAndTheoryAttributeTypes.Count == 0)
+			return;
+
+		// Both caches are scoped to this compilation, including negative results.
+		var testMethodCache = new ConcurrentDictionary<(SyntaxTree Tree, TextSpan Span), bool>();
+		var overloadCache = new ConcurrentDictionary<IMethodSymbol, ImmutableArray<IMethodSymbol>>(SymbolEqualityComparer.Default);
+
 		var xunitContainerTypes = new[]
 		{
 			TypeSymbolFactory.Assert(context.Compilation),
@@ -41,7 +51,7 @@ public class UseCancellationToken : XunitDiagnosticAnalyzer
 			if (context.Operation is not IInvocationOperation invocationOperation)
 				return;
 
-			var (foundSymbol, lambdaOwner) = invocationOperation.IsInTestMethod(xunitContext, context.CancellationToken);
+			var (foundSymbol, lambdaOwner) = invocationOperation.IsInTestMethod(factAndTheoryAttributeTypes, context.CancellationToken, testMethodCache);
 			if (!foundSymbol || lambdaOwner is ILocalFunctionOperation or IAnonymousFunctionOperation)
 				return;
 
@@ -85,40 +95,61 @@ public class UseCancellationToken : XunitDiagnosticAnalyzer
 				if (context.ContainingSymbol is IMethodSymbol methodSymbol)
 					testClassSymbol = methodSymbol.ContainingType;
 
-				var targetParameterTypes = parameters.Select(p => p.Type).Concat([cancellationTokenType]).ToArray();
-				foreach (var member in invokedMethod.ContainingType.GetMembers(invokedMethod.Name))
-					if (member is IMethodSymbol method)
-					{
-						if (testClassSymbol is not null && !context.Compilation.IsSymbolAccessibleWithin(method, testClassSymbol))
-							continue;
+				if (!overloadCache.TryGetValue(invokedMethod, out var candidates))
+					candidates = overloadCache.GetOrAdd(invokedMethod, FindCompatibleOverloads);
 
-						if (attributeUsageAttribute is not null && obsoleteAttribute is not null)
-						{
-							var attributes = method.GetAttributesWithInheritance(attributeUsageAttribute);
-							if (attributes.Any(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, obsoleteAttribute)))
-								continue;
-						}
+				foreach (var candidate in candidates)
+				{
+					// Accessibility depends on the calling type, not just the invoked method.
+					if (testClassSymbol is not null && !context.Compilation.IsSymbolAccessibleWithin(candidate, testClassSymbol))
+						continue;
 
-						var methodParameterTypes = method.Parameters.Select(p => p.Type).ToArray();
-						if (methodParameterTypes.Length != targetParameterTypes.Length)
-							continue;
-
-						var match = true;
-						for (var idx = 0; idx < targetParameterTypes.Length; ++idx)
-							if (!SymbolEqualityComparer.Default.Equals(targetParameterTypes[idx], methodParameterTypes[idx]))
-							{
-								match = false;
-								break;
-							}
-
-						if (match)
-						{
-							Report(context, invocationOperation.Syntax.GetLocation(), method.Parameters.Last());
-							return;
-						}
-					}
+					Report(context, invocationOperation.Syntax.GetLocation(), candidate.Parameters.Last());
+					return;
+				}
 			}
 		}, OperationKind.Invocation);
+
+		ImmutableArray<IMethodSymbol> FindCompatibleOverloads(IMethodSymbol invokedMethod)
+		{
+			var parameters = invokedMethod.Parameters;
+			var candidates = ImmutableArray.CreateBuilder<IMethodSymbol>();
+
+			foreach (var member in invokedMethod.ContainingType.GetMembers(invokedMethod.Name))
+				if (member is IMethodSymbol method)
+				{
+					var candidateParameters = method.Parameters;
+
+					// Reject incompatible signatures before checking attributes or accessibility.
+					if (candidateParameters.Length != parameters.Length + 1)
+						continue;
+					if (!SymbolEqualityComparer.Default.Equals(candidateParameters.Last().Type, cancellationTokenType))
+						continue;
+
+					var match = true;
+					for (var idx = 0; idx < parameters.Length; ++idx)
+						if (!SymbolEqualityComparer.Default.Equals(parameters[idx].Type, candidateParameters[idx].Type))
+						{
+							match = false;
+							break;
+						}
+
+					if (!match)
+						continue;
+
+					if (attributeUsageAttribute is not null && obsoleteAttribute is not null)
+					{
+						// Non-overrides do not need the inherited attribute collection.
+						var attributes = method.IsOverride ? method.GetAttributesWithInheritance(attributeUsageAttribute) : method.GetAttributes();
+						if (attributes.Any(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, obsoleteAttribute)))
+							continue;
+					}
+
+					candidates.Add(method);
+				}
+
+			return candidates.ToImmutable();
+		}
 
 		static void Report(
 			OperationAnalysisContext context,
