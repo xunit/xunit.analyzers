@@ -33,6 +33,32 @@ public class X1051_UseCancellationTokenTests
 			using System.Threading.Tasks;
 			using Xunit;
 
+			class Api {
+				public static void Call(int value) { }
+				protected static void Call(int value, CancellationToken token) { }
+			}
+
+			class DerivedTests : Api {
+				[Fact]
+				public void AccessibleOverload() {
+					[|Call(1)|];
+					[|Call(2)|];
+				}
+			}
+
+			class UnrelatedTests {
+				[Fact]
+				public void InaccessibleOverload() {
+					Api.Call(1);
+					Api.Call(2);
+				}
+			}
+
+			class GenericApi<T> {
+				public void Call(T value) { }
+				public void Call(int value, CancellationToken token) { }
+			}
+
 			class NonTestClass {
 				public async Task NonTestMethod() {
 					await Task.Delay(1);
@@ -47,6 +73,22 @@ public class X1051_UseCancellationTokenTests
 				void FunctionWithOverload_NoUpgrade(CancellationToken _) { }
 				void FunctionWithOverload_Obsolete(int _) { }
 				[Obsolete] void FunctionWithOverload_Obsolete(int _1, CancellationToken _2) { }
+
+				[Fact]
+				public void RepeatedCallsAndConstructedGenericTypes() {
+					var intApi = new GenericApi<int>();
+					var stringApi = new GenericApi<string>();
+					[|intApi.Call(1)|];
+					stringApi.Call("one");
+					[|intApi.Call(2)|];
+					stringApi.Call("two");
+					FunctionWithOverload_NoUpgrade(42);
+					FunctionWithOverload_NoUpgrade(43);
+					FunctionWithOverload_Obsolete(42);
+					FunctionWithOverload_Obsolete(43);
+					[|FunctionWithDefaults(42, default)|];
+					FunctionWithDefaults(42, TestContext.Current.CancellationToken);
+				}
 
 				[Fact]
 				public void Fact_NoCancellationToken_DoesNotTrigger() {
