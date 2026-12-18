@@ -18,11 +18,11 @@
     <PackageDownload Include="System.Threading.Tasks.Extensions" Version="[4.5.4]" />
 
     <PackageDownload Include="xunit.abstractions" Version="[2.0.3]" />
-    <PackageDownload Include="xunit.assert" Version="[2.9.4-pre.6]" />
-    <PackageDownload Include="xunit.core" Version="[2.9.4-pre.6]" />
-    <PackageDownload Include="xunit.extensibility.core" Version="[2.9.4-pre.6]" />
-    <PackageDownload Include="xunit.extensibility.execution" Version="[2.9.4-pre.6]" />
-    <PackageDownload Include="xunit.runner.utility" Version="[2.9.4-pre.6]" />
+    <PackageDownload Include="xunit.assert" Version="[2.9.3]" />
+    <PackageDownload Include="xunit.core" Version="[2.9.3]" />
+    <PackageDownload Include="xunit.extensibility.core" Version="[2.9.3]" />
+    <PackageDownload Include="xunit.extensibility.execution" Version="[2.9.3]" />
+    <PackageDownload Include="xunit.runner.utility" Version="[2.9.3]" />
 
     <PackageDownload Include="xunit.v3.assert" Version="[4.0.4-pre.20]" />
     <PackageDownload Include="xunit.v3.common" Version="[4.0.4-pre.20]" />
